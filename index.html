@@ -60,6 +60,13 @@ code{background:#050814;border-radius:5px;padding:1px 5px}
 table{border-collapse:collapse}
 th,td{border:1px solid var(--line);padding:6px 10px;text-align:left}
 body:has(#nl-badge-frame) footer{padding-bottom:64px}
+#login{display:none;position:relative;z-index:1;flex:1;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center}
+body.out>header,body.out>main,body.out>footer{display:none}
+body.out>#login{display:flex}
+#login button{width:min(100%,300px);padding:13px}
+#google{background:#fff;color:#111;font-weight:700}
+#kredit{font-size:12px;padding:4px 8px;color:var(--volt)}
+dialog select{display:block;width:100%}
 @keyframes pulse{50%{opacity:.55;transform:scale(.96)}}
 @keyframes up{from{opacity:0;transform:translateY(8px)}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
@@ -74,10 +81,20 @@ body:has(#nl-badge-frame) footer{padding-bottom:64px}
   </symbol>
 </svg>
 
+<div id="login">
+  <svg class="logo" width="96" height="96"><use href="#logo"/></svg>
+  <h1>Voltase AI</h1>
+  <p>Daftar atau masuk dulu untuk mulai.</p>
+  <button id="google">Masuk dengan Google</button>
+  <button id="guest">Masuk sebagai Tamu</button>
+  <p>Kredit isi ulang tiap 3 jam: Google 100, Tamu 50.</p>
+  <p id="lerr"></p>
+</div>
 <header>
   <button id="hist" aria-label="Riwayat chat">☰</button>
   <svg class="logo" width="30" height="30"><use href="#logo"/></svg>
   <b>Voltase AI</b>
+  <button id="kredit">⚡-</button>
   <button id="new">Baru</button>
   <button id="set" aria-label="Pengaturan">⚙️</button>
 </header>
@@ -100,6 +117,9 @@ body:has(#nl-badge-frame) footer{padding-bottom:64px}
   <h3>Pengaturan</h3>
   <label>Gaya jawaban<textarea id="sys" rows="3"></textarea></label>
   <label><input type="checkbox" id="snowOn"> Animasi salju</label>
+  <label>Gaya suara<select id="voice"></select></label>
+  <label>Suara bawaan HP<select id="hp"></select></label>
+  <button id="coba">Coba suara</button><button id="logout">Keluar akun</button>
   <button id="save">Simpan</button><button data-close>Tutup</button>
 </dialog>
 <dialog id="dHist">
@@ -196,13 +216,35 @@ function render() {
   box.scrollTop = box.scrollHeight;
 }
 
+const ID = "/.netlify/identity";
+let auth = load("voltase_auth", null), saldo;
+const token = d => ({mode:"google", access:d.access_token, refresh:d.refresh_token, exp:Date.now() + (d.expires_in - 60) * 1000});
+function setAuth(a) { auth = a; store("voltase_auth", a); document.body.classList.toggle("out", !a); }
+async function headers() {
+  const h = {"Content-Type":"application/json"};
+  if (auth?.mode !== "google") return h;
+  if (Date.now() > auth.exp) {
+    const res = await fetch(ID + "/token", {method:"POST", body:new URLSearchParams({grant_type:"refresh_token", refresh_token:auth.refresh})});
+    if (!res.ok) { setAuth(null); throw new Error("Sesi habis, masuk lagi."); }
+    setAuth(token(await res.json()));
+  }
+  h.Authorization = "Bearer " + auth.access;
+  return h;
+}
+const jam = t => new Date(t).toLocaleTimeString("id-ID", {hour:"2-digit", minute:"2-digit"});
+function showCredit(c) { if (c) { saldo = c; $("kredit").textContent = "⚡" + c.left; } }
+
 async function loadModels() {
+  if (!auth) return;
   const sel = $("model");
   try {
-    const list = await (await fetch("/api/chat")).json();
-    sel.replaceChildren(...list.map(x => new Option(x.name, x.id)));
-    if (list.some(x => x.id === cfg.model)) sel.value = cfg.model;
-    if (!list.length) sel.add(new Option("Belum aktif", ""));
+    const res = await fetch("/api/chat", {headers:await headers()});
+    if (res.status === 401) return setAuth(null);
+    const data = await res.json();
+    showCredit(data.credit);
+    sel.replaceChildren(...data.models.map(x => new Option(x.name, x.id)));
+    if (data.models.some(x => x.id === cfg.model)) sel.value = cfg.model;
+    if (!data.models.length) sel.add(new Option("Belum aktif", ""));
   } catch (e) { sel.replaceChildren(new Option("Belum aktif", "")); }
 }
 let files = [];
@@ -240,9 +282,10 @@ $("file").onchange = async e => {
 async function ask(model, msgs) {
   const last = msgs.map(m => !!m.f?.some(f => f.d)).lastIndexOf(true);
   const messages = msgs.map((m, i) => i === last ? m : {role:m.role, content:m.content, f:m.f?.filter(f => f.x)});
-  const res = await fetch("/api/chat", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({m:model, messages, style:cfg.sys})});
-  if (res.status === 429) throw new Error("Terlalu sering. Tunggu satu menit.");
+  const res = await fetch("/api/chat", {method:"POST", headers:await headers(), body: JSON.stringify({m:model, messages, style:cfg.sys})});
   const data = await res.json().catch(() => ({}));
+  showCredit(data.credit);
+  if (res.status === 429) throw new Error(data.credit ? "Kredit tidak cukup. Isi ulang pukul " + jam(data.credit.reset) + "." : "Terlalu sering. Tunggu satu menit.");
   if (!res.ok) throw new Error(data.error || "Server belum siap (kode " + res.status + ").");
   return data.text;
 }
@@ -258,6 +301,10 @@ function speak(text, btn) {
   parts.forEach((p, i) => {
     const u = new SpeechSynthesisUtterance(p);
     u.lang = "id-ID";
+    const gaya = SUARA[cfg.voice] || SUARA[0];
+    u.pitch = gaya[1]; u.rate = gaya[2];
+    const hp = tts.getVoices().find(v => v.name === cfg.hp);
+    if (hp) u.voice = hp;
     if (i === parts.length - 1) u.onend = () => btn.textContent = "🔊 Dengar";
     tts.speak(u);
   });
@@ -340,21 +387,79 @@ $("wipe").onclick = () => {
 };
 document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => b.closest("dialog").close());
 
+const SUARA = [["Normal",1,1],["Cowok berat",.6,.95],["Cewek lembut",1.4,.95],["Anak kecil",1.9,1.05],["Narator pelan",.85,.8],["Cepat",1,1.4]];
+$("voice").append(...SUARA.map((v, i) => new Option(v[0], i)));
+function daftarSuara() {
+  const list = (window.speechSynthesis?.getVoices() || []).filter(v => /^(id|in|en)/i.test(v.lang));
+  $("hp").replaceChildren(new Option("Otomatis", ""), ...list.map(v => new Option(v.name + " (" + v.lang + ")", v.name)));
+  $("hp").value = cfg.hp || "";
+}
+window.speechSynthesis?.addEventListener("voiceschanged", daftarSuara);
+daftarSuara();
+$("voice").value = cfg.voice || 0;
+$("voice").onchange = e => { cfg.voice = +e.target.value; store("voltase_cfg", cfg); };
+$("hp").onchange = e => { cfg.hp = e.target.value; store("voltase_cfg", cfg); };
+$("coba").onclick = () => speak("Halo, saya Voltase AI.", $("coba"));
+
+$("google").onclick = () => location.href = ID + "/authorize?provider=google";
+$("guest").onclick = () => { setAuth({mode:"tamu"}); loadModels(); };
+$("logout").onclick = () => { setAuth(null); $("dSet").close(); };
+$("kredit").onclick = () => { if (saldo) { cur.err = "Kredit " + saldo.left + " dari " + saldo.max + ". Isi ulang pukul " + jam(saldo.reset) + "."; render(); } };
+setInterval(() => { if (saldo && Date.now() > saldo.reset) loadModels(); }, 60000);
+
 const cv = $("snow"), g = cv.getContext("2d");
-const flakes = Array.from({length:70}, () => ({x:Math.random(), y:Math.random(), r:Math.random()*2.2+.6, s:Math.random()+.4}));
-function size() { cv.width = innerWidth; cv.height = innerHeight; }
+let W, H, pile = [], flakes = [], finger = null;
+const flake = y => ({x:Math.random() * W, y, r:Math.random() * 2.2 + 1, s:Math.random() + .4, vx:0, vy:0});
+function size() {
+  const baru = innerWidth !== W;
+  W = cv.width = innerWidth; H = cv.height = innerHeight;
+  if (baru) { pile = Array(Math.ceil(W / 6)).fill(0); flakes = Array.from({length:120}, () => flake(Math.random() * H)); }
+}
+const sentuh = e => finger = {x:e.touches[0].clientX, y:e.touches[0].clientY};
+addEventListener("touchstart", sentuh, {passive:true});
+addEventListener("touchmove", sentuh, {passive:true});
+addEventListener("touchend", () => finger = null);
+addEventListener("touchcancel", () => finger = null);
 function snow(t) {
-  g.clearRect(0, 0, cv.width, cv.height);
-  if (cfg.snow) flakes.forEach(f => {
-    f.y = (f.y + f.s * .0009) % 1;
-    g.beginPath();
-    g.arc(f.x * cv.width + Math.sin(t / 1500 + f.r * 9) * 14, f.y * cv.height, f.r, 0, 7);
-    g.fillStyle = "rgba(220,240,255," + (.25 + f.r / 5) + ")";
-    g.fill();
-  });
+  g.clearRect(0, 0, W, H);
+  if (cfg.snow) {
+    const ground = document.body.classList.contains("out") ? H : document.querySelector("footer").getBoundingClientRect().top + 8;
+    g.fillStyle = "#dcefffcc";
+    flakes.forEach((f, i) => {
+      if (finger) {
+        const dx = f.x - finger.x, dy = f.y - finger.y, d = Math.hypot(dx, dy);
+        if (d > 0 && d < 80) { f.vx += dx / d * 1.2; f.vy += dy / d * 1.2; }
+      }
+      f.x = (f.x + f.vx + Math.sin(t / 1500 + f.r * 9) * .3 + W) % W;
+      f.y += f.s * .7 + f.vy;
+      f.vx *= .92; f.vy *= .92;
+      const c = Math.min(pile.length - 1, Math.floor(f.x / 6));
+      if (f.y >= ground - pile[c]) { if (pile[c] < 40) pile[c] += f.r * 3; flakes[i] = flake(-5); return; }
+      g.beginPath(); g.arc(f.x, f.y, f.r, 0, 7); g.fill();
+    });
+    for (let i = 1; i < pile.length; i++) {
+      const d = pile[i-1] - pile[i];
+      if (Math.abs(d) > 3) { pile[i-1] -= d * .25; pile[i] += d * .25; }
+    }
+    if (finger && Math.abs(finger.y - ground) < 60) {
+      const c = Math.floor(finger.x / 6);
+      for (let k = -5; k <= 5; k++) {
+        const from = c + k, to = from + (k < 0 ? -6 : 6);
+        if (pile[from] > 1 && to >= 0 && to < pile.length) { pile[to] += pile[from] * .2; pile[from] *= .8; }
+      }
+    }
+    g.beginPath(); g.moveTo(0, ground);
+    pile.forEach((h, i) => g.lineTo(i * 6 + 3, ground - h));
+    g.lineTo(W, ground); g.fill();
+  }
   requestAnimationFrame(snow);
 }
 addEventListener("resize", size);
+const hash = new URLSearchParams(location.hash.slice(1));
+if (hash.get("access_token")) setAuth(token(Object.fromEntries(hash)));
+else setAuth(auth);
+if (hash.get("error_description")) $("lerr").textContent = hash.get("error_description");
+if (location.hash) history.replaceState(null, "", location.pathname);
 size(); requestAnimationFrame(snow); render(); loadModels();
 </script>
 </body>
