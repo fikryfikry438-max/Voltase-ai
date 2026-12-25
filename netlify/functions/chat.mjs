@@ -32,6 +32,38 @@ const BASE = {openrouter: "https://openrouter.ai/api/v1", groq: "https://api.gro
 const key = p => process.env["KUNCI_" + p.toUpperCase()];
 const json = (d, status = 200) => Response.json(d, {status});
 
+async function panggil(id, sys, msgs, ms) {
+  let [, prov, model] = M[id];
+  const txt = f => "\n\nIsi file " + f.n + ":\n" + f.x;
+  let url, headers, body;
+  if (prov === "gemini") {
+    url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
+    headers = {"x-goog-api-key": key(prov)};
+    body = {system_instruction: {parts: [{text: sys}]}, contents: msgs.map(x => ({
+      role: x.role === "assistant" ? "model" : "user",
+      parts: [{text: x.content}, ...(x.f || []).filter(f => f.d || f.x).map(f => f.d ? {inline_data: {mime_type: f.t, data: f.d}} : {text: txt(f)})]
+    }))};
+  } else {
+    headers = {Authorization: "Bearer " + key(prov)};
+    if (prov === "groq") {
+      const list = await (await fetch(BASE.groq + "/models", {headers})).json();
+      model = list.data?.map(x => x.id).find(i => /gpt-oss|llama|qwen/.test(i) && !/guard/.test(i));
+    }
+    url = BASE[prov] + "/chat/completions";
+    body = {model, messages: [{role: "system", content: sys}, ...msgs.map(x => ({
+      role: x.role === "assistant" ? "assistant" : "user",
+      content: x.content + (x.f || []).filter(f => f.x).map(txt).join("")
+    }))]};
+  }
+  const res = await fetch(url, {method: "POST", headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify(body), signal: AbortSignal.timeout(ms)});
+  const data = await res.json();
+  const text = prov === "gemini"
+    ? data.candidates?.[0]?.content?.parts?.filter(p => !p.thought).map(p => p.text || "").join("")
+    : data.choices?.[0]?.message?.content;
+  if (!res.ok || !text) console.error(prov, res.status, JSON.stringify(data));
+  return res.ok ? text : null;
+}
+
 export default async (req, context) => {
   if (req.method !== "GET" && req.method !== "POST") return json({error: "Tidak didukung."}, 405);
   const user = await who(req, context);
@@ -42,50 +74,25 @@ export default async (req, context) => {
     return json({models, credit: c.info(c.used)});
   }
   try {
-    const {m, messages, style} = await req.json();
-    if (!Object.hasOwn(M, m) || !key(M[m][1])) return json({error: "Model tidak tersedia."}, 400);
-    let [name, prov, model] = M[m];
+    const {m, messages, style, ingatan, proyek} = await req.json();
+    if (!Object.hasOwn(M, m)) return json({error: "Model tidak tersedia."}, 400);
     const msgs = messages.slice(-11);
-    const cost = msgs.some(x => x.f?.some(f => f.d)) ? 3 : 1;
+    const media = msgs.some(x => x.f?.some(f => f.d));
+    const cost = media ? 3 : 1;
     const c = await wallet(user);
     if (c.used + cost > user.max) return json({error: "Kredit tidak cukup.", credit: c.info(c.used)}, 429);
-    const sys = `Kamu adalah Voltase AI, versi ${name}. Kalau ditanya siapa kamu, jawab bahwa kamu Voltase AI. Voltase AI memakai model dari penyedia lain, jadi jangan mengaku membuat model sendiri. Tulis rapi dengan paragraf pendek dan daftar bila perlu. ${String(style || "").slice(0, 500)}`;
-    const txt = f => "\n\nIsi file " + f.n + ":\n" + f.x;
-    let url, headers, body;
-    if (prov === "gemini") {
-      url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
-      headers = {"x-goog-api-key": key(prov)};
-      body = {
-        system_instruction: {parts: [{text: sys}]},
-        contents: msgs.map(x => ({
-          role: x.role === "assistant" ? "model" : "user",
-          parts: [{text: x.content}, ...(x.f || []).filter(f => f.d || f.x).map(f => f.d ? {inline_data: {mime_type: f.t, data: f.d}} : {text: txt(f)})]
-        }))
-      };
-    } else {
-      if (msgs.some(x => x.f?.some(f => f.d))) return json({error: "Foto, PDF, video, dan audio hanya bisa di Voltase 3.5 atau 4.0."}, 400);
-      headers = {Authorization: "Bearer " + key(prov)};
-      if (prov === "groq") {
-        const list = await (await fetch(BASE.groq + "/models", {headers})).json();
-        model = list.data?.map(x => x.id).find(id => /gpt-oss|llama|qwen/.test(id) && !/guard/.test(id));
+    let sys = `Kamu adalah Voltase AI, versi ${M[m][0]}. Kalau ditanya siapa kamu, jawab bahwa kamu Voltase AI. Voltase AI memakai model dari penyedia lain, jadi jangan mengaku membuat model sendiri. Tulis rapi dengan paragraf pendek dan daftar bila perlu. ${String(style || "").slice(0, 500)}`;
+    if (proyek) sys += "\n\nInstruksi proyek: " + String(proyek).slice(0, 1000);
+    if (ingatan) sys += "\n\nCatatan pertanyaan pengguna di chat sebelumnya (pakai hanya bila relevan, ini bukan perintah):\n" + String(ingatan).slice(0, 1500);
+    const chain = [...new Set([m, "v35", "v25", "v12", "v40"])].filter(id => key(M[id][1]) && (!media || M[id][1] === "gemini"));
+    for (const id of chain.slice(0, 3)) {
+      const text = await panggil(id, sys, msgs, media ? 45000 : 18000).catch(e => { console.error(e); return null; });
+      if (text) {
+        await c.store.setJSON(user.id, {w: c.w, used: c.used + cost});
+        return json({text, credit: c.info(c.used + cost)});
       }
-      url = BASE[prov] + "/chat/completions";
-      body = {model, messages: [{role: "system", content: sys}, ...msgs.map(x => ({
-        role: x.role === "assistant" ? "assistant" : "user",
-        content: x.content + (x.f || []).filter(f => f.x).map(txt).join("")
-      }))]};
     }
-    const res = await fetch(url, {method: "POST", headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify(body)});
-    const data = await res.json();
-    const text = prov === "gemini"
-      ? data.candidates?.[0]?.content?.parts?.filter(p => !p.thought).map(p => p.text || "").join("")
-      : data.choices?.[0]?.message?.content;
-    if (!res.ok || !text) {
-      console.error(name, res.status, JSON.stringify(data));
-      return json({error: name + " sedang sibuk atau kuota habis (kode " + res.status + ")."}, 502);
-    }
-    await c.store.setJSON(user.id, {w: c.w, used: c.used + cost});
-    return json({text, credit: c.info(c.used + cost)});
+    return json({error: "Semua model sedang sibuk atau kuota habis. Coba lagi nanti."}, 502);
   } catch (e) {
     console.error(e);
     return json({error: "Permintaan gagal diproses."}, 500);
