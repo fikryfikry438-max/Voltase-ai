@@ -67,6 +67,13 @@ body.out>#login{display:flex}
 #google{background:#fff;color:#111;font-weight:700}
 #kredit{font-size:12px;padding:4px 8px;color:var(--volt)}
 dialog select{display:block;width:100%}
+.baris{display:flex;gap:6px;margin:6px 0}
+#list .baris button,#plist .baris button{margin:0}
+#list .baris button:first-child,#plist .baris button:first-child{flex:1;min-width:0;text-align:left}
+#list .baris button:last-child{width:auto}
+#dAdd{margin:auto auto 8px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:8px 0}
+.grid button{margin:0;padding:12px 2px;font-size:13px}
 @keyframes pulse{50%{opacity:.55;transform:scale(.96)}}
 @keyframes up{from{opacity:0;transform:translateY(8px)}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
@@ -119,8 +126,21 @@ dialog select{display:block;width:100%}
   <label><input type="checkbox" id="snowOn"> Animasi salju</label>
   <label>Gaya suara<select id="voice"></select></label>
   <label>Suara bawaan HP<select id="hp"></select></label>
+  <label><input type="checkbox" id="ingat"> Ingat chat sebelumnya (disimpan di HP ini)</label>
   <button id="coba">Coba suara</button><button id="logout">Keluar akun</button>
   <button id="save">Simpan</button><button data-close>Tutup</button>
+</dialog>
+<dialog id="dAdd">
+  <h3>Tambahkan</h3>
+  <div class="grid"><button id="bCam">📷<br>Kamera</button><button id="bFoto">🖼️<br>Foto</button><button id="bFile">📄<br>File</button><button id="bPro">📁<br>Proyek</button></div>
+  <button data-close>Tutup</button>
+</dialog>
+<dialog id="dPro">
+  <h3>Proyek</h3>
+  <div id="plist"></div>
+  <label>Nama proyek baru<input id="pnama"></label>
+  <label>Instruksi untuk AI di proyek ini<textarea id="pins" rows="3"></textarea></label>
+  <button id="padd">Buat proyek</button><button data-close>Tutup</button>
 </dialog>
 <dialog id="dHist">
   <h3>Riwayat chat</h3>
@@ -179,6 +199,8 @@ function md(s) {
 }
 
 function render() {
+  const pr = load("voltase_proyek", []).find(p => p.id === cur.p);
+  $("in").placeholder = pr ? "Tanya di proyek " + pr.n + "..." : "Tanya Voltase AI...";
   const box = $("chat");
   box.textContent = "";
   if (!cur.m.length && !cur.err) {
@@ -202,6 +224,7 @@ function render() {
       const t = el("div");
       t.innerHTML = md(m.content);
       d.append(t);
+      if (m.baru) ketik(m, t);
       const b = el("button", "Salin");
       b.onclick = () => navigator.clipboard.writeText(t.innerText).then(() => b.textContent = "Tersalin", () => b.textContent = "Tekan lama teksnya");
       d.append(b);
@@ -255,10 +278,75 @@ function showFiles() {
     return b;
   }));
 }
-$("add").onclick = () => $("file").click();
+function pilih(accept, kamera) {
+  const i = $("file");
+  i.accept = accept;
+  kamera ? i.setAttribute("capture", "environment") : i.removeAttribute("capture");
+  $("dAdd").close();
+  i.click();
+}
+$("add").onclick = () => $("dAdd").showModal();
+$("bCam").onclick = () => pilih("image/*", true);
+$("bFoto").onclick = () => pilih("image/*");
+$("bFile").onclick = () => pilih("");
+async function kecilkan(file) {
+  const b = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(b.width, b.height)), c = document.createElement("canvas");
+  c.width = b.width * k; c.height = b.height * k;
+  c.getContext("2d").drawImage(b, 0, 0, c.width, c.height);
+  const blob = await new Promise(ok => c.toBlob(ok, "image/jpeg", .82));
+  return new File([blob], file.name.replace(/\.\w+$/, "") + ".jpg", {type:"image/jpeg"});
+}
+
+let projects = load("voltase_proyek", []);
+cur.p = cfg.proyek || "";
+function tombolHapus(aksi) {
+  const x = el("button", "✕");
+  x.onclick = () => x.textContent === "✕" ? x.textContent = "Hapus?" : aksi();
+  return x;
+}
+function pakaiProyek(id) { cfg.proyek = id; store("voltase_cfg", cfg); cur = {m:[], p:id}; render(); }
+function daftarProyek() {
+  $("plist").replaceChildren(...[{id:"", n:"Tanpa proyek"}, ...projects].map(p => {
+    const row = el("div", "", "baris"), b = el("button", (p.id === (cfg.proyek || "") ? "✓ " : "") + p.n);
+    b.onclick = () => { pakaiProyek(p.id); $("dPro").close(); };
+    row.append(b);
+    if (p.id) row.append(tombolHapus(() => {
+      projects = projects.filter(q => q !== p); store("voltase_proyek", projects);
+      if (cfg.proyek === p.id) pakaiProyek("");
+      daftarProyek();
+    }));
+    return row;
+  }));
+}
+$("bPro").onclick = () => { $("dAdd").close(); daftarProyek(); $("dPro").showModal(); };
+$("padd").onclick = () => {
+  const n = $("pnama").value.trim();
+  if (!n) return;
+  const p = {id:Date.now().toString(36), n, i:$("pins").value.slice(0, 1000)};
+  projects.push(p); store("voltase_proyek", projects);
+  $("pnama").value = $("pins").value = "";
+  pakaiProyek(p.id); $("dPro").close();
+};
+function simpan() {
+  simpan();
+}
+function ketik(m, t) {
+  delete m.baru;
+  let n = 0;
+  const step = Math.max(2, Math.ceil(m.content.length / 200));
+  t.textContent = "";
+  const timer = setInterval(() => {
+    const box = $("chat"), diBawah = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    n += step;
+    t.innerHTML = md(m.content.slice(0, n));
+    if (diBawah) box.scrollTop = box.scrollHeight;
+    if (n >= m.content.length || !t.isConnected) clearInterval(timer);
+  }, 30);
+}
 $("file").onchange = async e => {
   cur.err = "";
-  for (const file of e.target.files) {
+  for (let file of e.target.files) {
+    if (/^image\/(jpe?g|png|webp)/.test(file.type)) file = await kecilkan(file).catch(() => file);
     const text = file.type.startsWith("text/") || /\.(txt|md|csv|json|html|css|js|ts|py|java|kt|xml|log|php|c|cpp|sh|gradle|ya?ml)$/i.test(file.name);
     const media = !text && (/^(image|video|audio)\//.test(file.type) || file.type === "application/pdf");
     if (!text && !media) cur.err = file.name + ": jenis file ini belum didukung.";
@@ -282,7 +370,9 @@ $("file").onchange = async e => {
 async function ask(model, msgs) {
   const last = msgs.map(m => !!m.f?.some(f => f.d)).lastIndexOf(true);
   const messages = msgs.map((m, i) => i === last ? m : {role:m.role, content:m.content, f:m.f?.filter(f => f.x)});
-  const res = await fetch("/api/chat", {method:"POST", headers:await headers(), body: JSON.stringify({m:model, messages, style:cfg.sys})});
+  const res = await fetch("/api/chat", {method:"POST", headers:await headers(), body: JSON.stringify({m:model, messages, style:cfg.sys,
+    proyek: projects.find(p => p.id === cur.p)?.i,
+    ingatan: cfg.ingat === false ? "" : chats.filter(c => c !== cur && (c.p || "") === (cur.p || "")).slice(0, 6).map(c => "- " + c.m.filter(m => m.role === "user").slice(-3).map(m => m.content.slice(0, 150)).join(" | ")).join("\n").slice(0, 1500)})});
   const data = await res.json().catch(() => ({}));
   showCredit(data.credit);
   if (res.status === 429) throw new Error(data.credit ? "Kredit tidak cukup. Isi ulang pukul " + jam(data.credit.reset) + "." : "Terlalu sering. Tunggu satu menit.");
@@ -350,7 +440,7 @@ $("send").onclick = async () => {
   try {
     const answer = await ask(model, chat.m.slice(-11));
     if (!answer) throw new Error("Jawaban kosong, coba lagi.");
-    chat.m.push({role:"assistant", content:answer});
+    chat.m.push({role:"assistant", content:answer, baru:true});
   } catch (e) {
     chat.err = "Gagal: " + e.message;
     chat.m.pop();
@@ -363,31 +453,36 @@ $("send").onclick = async () => {
 };
 
 $("model").onchange = e => { cfg.model = e.target.value; store("voltase_cfg", cfg); };
-$("new").onclick = () => { window.speechSynthesis?.cancel(); cur = {m:[]}; render(); };
+$("new").onclick = () => { window.speechSynthesis?.cancel(); cur = {m:[], p:cfg.proyek || ""}; render(); };
 
-$("set").onclick = () => { $("sys").value = cfg.sys; $("snowOn").checked = cfg.snow; $("dSet").showModal(); };
+$("set").onclick = () => { $("sys").value = cfg.sys; $("snowOn").checked = cfg.snow; $("ingat").checked = cfg.ingat !== false; $("dSet").showModal(); };
 $("save").onclick = () => {
-  cfg.sys = $("sys").value; cfg.snow = $("snowOn").checked;
+  cfg.sys = $("sys").value; cfg.snow = $("snowOn").checked; cfg.ingat = $("ingat").checked;
   store("voltase_cfg", cfg);
   $("dSet").close();
 };
-$("hist").onclick = () => {
+function daftarChat() {
   $("list").replaceChildren(...chats.map(c => {
-    const b = el("button", c.m[0]?.content);
+    const row = el("div", "", "baris"), b = el("button", c.m[0]?.content);
     b.onclick = () => { cur = c; $("dHist").close(); render(); };
-    return b;
+    row.append(b, tombolHapus(() => {
+      chats = chats.filter(q => q !== c); simpan();
+      if (cur === c) { cur = {m:[], p:cfg.proyek || ""}; render(); }
+      daftarChat();
+    }));
+    return row;
   }));
   if (!chats.length) $("list").textContent = "Belum ada chat.";
-  $("dHist").showModal();
-};
+}
+$("hist").onclick = () => { daftarChat(); $("dHist").showModal(); };
 $("wipe").onclick = () => {
   if ($("wipe").textContent === "Hapus semua") return $("wipe").textContent = "Tekan lagi untuk hapus";
-  chats = []; cur = {m:[]}; store("voltase_chats", []);
+  chats = []; cur = {m:[], p:cfg.proyek || ""}; store("voltase_chats", []);
   $("wipe").textContent = "Hapus semua"; $("dHist").close(); render();
 };
 document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => b.closest("dialog").close());
 
-const SUARA = [["Normal",1,1],["Cowok berat",.6,.95],["Cewek lembut",1.4,.95],["Anak kecil",1.9,1.05],["Narator pelan",.85,.8],["Cepat",1,1.4]];
+const SUARA = [["Normal",1,1],["Cowok berat",.6,.95],["Cewek lembut",1.4,.95],["Anak kecil",1.9,1.05],["Narator pelan",.85,.8],["Cepat",1,1.4],["Raksasa",.3,.8],["Kartun",2,1.3],["Santai",.9,.7],["Penyiar",1.15,1.15]];
 $("voice").append(...SUARA.map((v, i) => new Option(v[0], i)));
 function daftarSuara() {
   const list = (window.speechSynthesis?.getVoices() || []).filter(v => /^(id|in|en)/i.test(v.lang));
@@ -443,10 +538,7 @@ function snow(t) {
     }
     if (finger && Math.abs(finger.y - ground) < 60) {
       const c = Math.floor(finger.x / 6);
-      for (let k = -5; k <= 5; k++) {
-        const from = c + k, to = from + (k < 0 ? -6 : 6);
-        if (pile[from] > 1 && to >= 0 && to < pile.length) { pile[to] += pile[from] * .2; pile[from] *= .8; }
-      }
+      for (let k = -5; k <= 5; k++) if (pile[c+k] > 0) pile[c+k] = pile[c+k] < 1 ? 0 : pile[c+k] * .7;
     }
     g.beginPath(); g.moveTo(0, ground);
     pile.forEach((h, i) => g.lineTo(i * 6 + 3, ground - h));
