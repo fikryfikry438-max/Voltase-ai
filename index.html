@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Voltase AI</title>
+<style>
+:root{--bg:#070b1a;--panel:#10172e;--line:#263156;--text:#eef3ff;--mute:#93a0c4;--volt:#ffd60a;--ice:#6fe3ff}
+*{box-sizing:border-box;margin:0;padding:0}
+body{height:100vh;height:100dvh;display:flex;flex-direction:column;background:radial-gradient(circle at 50% -10%,#1b2a5c,var(--bg) 60%);color:var(--text);font:15px/1.6 system-ui,sans-serif;overflow:hidden}
+canvas{position:fixed;inset:0;pointer-events:none;z-index:0}
+header,main,footer{position:relative;z-index:1;width:100%;max-width:720px;margin:auto}
+main{margin:0 auto}
+header{display:flex;align-items:center;gap:10px;padding:10px 12px;margin:0 auto}
+header b{flex:1;font:italic 900 20px system-ui}
+button,select,input,textarea{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:9px 12px}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--ice)}
+.logo{filter:drop-shadow(0 0 8px #ffd60a99)}
+main{flex:1;overflow-y:auto;padding:12px}
+.hero{text-align:center;margin-top:12vh}
+.hero .logo{width:88px;height:88px;animation:pulse 2.4s ease-in-out infinite}
+.hero h1{font-size:28px;margin:12px 0}
+.chips{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.msg{margin-bottom:16px;white-space:pre-wrap;overflow-wrap:anywhere;animation:up .25s}
+.user{margin-left:15%;background:#1d2a55;padding:10px 14px;border-radius:16px 16px 4px 16px}
+.assistant{border-left:3px solid var(--volt);padding-left:12px}
+#mic.on{background:#c81e46;animation:pulse 1s infinite}
+.msg button{display:inline-block;margin-right:6px;font-size:12px;padding:3px 10px;margin-top:6px;color:var(--mute)}
+.wait{color:var(--ice);animation:pulse 1s infinite}
+footer{padding:8px 12px 12px;margin:0 auto}
+.box{background:#10172ee6;border:1px solid var(--line);border-radius:20px;padding:8px}
+.box:focus-within{border-color:var(--ice);box-shadow:0 0 18px #6fe3ff44}
+.box textarea{width:100%;border:0;background:none;resize:none;max-height:140px;outline:0}
+.row{display:flex;gap:6px}
+.row select{min-width:0;font-size:13px;padding:6px}
+#model{flex:1}
+#send{background:var(--volt);border-color:var(--volt);color:#000;font-weight:800}
+#send:disabled{opacity:.4}
+dialog{color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:16px;width:min(92vw,420px);max-height:85vh;margin:auto}
+dialog::backdrop{background:#000a}
+dialog label{display:block;margin:10px 0;color:var(--mute);font-size:13px}
+dialog input:not([type=checkbox]),dialog textarea{display:block;width:100%;background:var(--bg)}
+dialog a{color:var(--ice)}
+dialog button{margin:6px 6px 0 0}
+#list button{display:block;width:100%;text-align:left;margin:6px 0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.h{display:block;font-size:17px;color:var(--ice)}
+hr{border:0;border-top:1px solid var(--line)}
+pre{overflow-x:auto;white-space:pre;background:#050814;padding:10px;border-radius:10px}
+#files{display:flex;gap:6px;flex-wrap:wrap}
+#files button{font-size:12px;padding:4px 8px}
+.msg img{display:block;max-width:100%;max-height:220px;border-radius:10px;margin-top:6px}
+.assistant{white-space:normal;line-height:1.75}
+.assistant p,.assistant ul,.assistant ol,.tbl{margin-bottom:10px}
+.assistant ul,.assistant ol{padding-left:22px}
+.assistant li{margin-bottom:4px}
+h4{color:var(--ice);font-size:16px;margin:14px 0 6px}
+code{background:#050814;border-radius:5px;padding:1px 5px}
+.tbl{overflow-x:auto}
+table{border-collapse:collapse}
+th,td{border:1px solid var(--line);padding:6px 10px;text-align:left}
+body:has(#nl-badge-frame) footer{padding-bottom:64px}
+@keyframes pulse{50%{opacity:.55;transform:scale(.96)}}
+@keyframes up{from{opacity:0;transform:translateY(8px)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</head>
+<body>
+<canvas id="snow"></canvas>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="logo" viewBox="0 0 64 64">
+    <path d="M32 2l26 15v30L32 62 6 47V17z" fill="#10172e" stroke="#6fe3ff" stroke-width="3"/>
+    <path d="M14 18h13l6 17 10-22-2 16h10L31 54z" fill="#ffd60a"/>
+  </symbol>
+</svg>
+
+<header>
+  <button id="hist" aria-label="Riwayat chat">☰</button>
+  <svg class="logo" width="30" height="30"><use href="#logo"/></svg>
+  <b>Voltase AI</b>
+  <button id="new">Baru</button>
+  <button id="set" aria-label="Pengaturan">⚙️</button>
+</header>
+<main id="chat"></main>
+<footer>
+  <div class="box">
+    <div id="files"></div>
+    <textarea id="in" rows="2" placeholder="Tanya Voltase AI..."></textarea>
+    <div class="row">
+      <button id="add" aria-label="Tambah lampiran">＋</button><input id="file" type="file" multiple hidden>
+      <button id="mic" aria-label="Bicara">🎤</button>
+      
+      <select id="model" aria-label="Model AI"></select>
+      <button id="send" aria-label="Kirim">➤</button>
+    </div>
+  </div>
+</footer>
+
+<dialog id="dSet">
+  <h3>Pengaturan</h3>
+  <label>Gaya jawaban<textarea id="sys" rows="3"></textarea></label>
+  <label><input type="checkbox" id="snowOn"> Animasi salju</label>
+  <button id="save">Simpan</button><button data-close>Tutup</button>
+</dialog>
+<dialog id="dHist">
+  <h3>Riwayat chat</h3>
+  <div id="list"></div>
+  <button id="wipe">Hapus semua</button><button data-close>Tutup</button>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } };
+const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+const cfg = load("voltase_cfg", {prov:"gemini", keys:{}, models:{}, base:"", sys:"Jawab dalam bahasa Indonesia yang jelas dan ramah.", snow:!matchMedia("(prefers-reduced-motion: reduce)").matches});
+let chats = load("voltase_chats", []), cur = {m:[]}, busy = false;
+delete cfg.keys; delete cfg.base;
+try { localStorage.removeItem("voltase_key"); } catch (e) {}
+store("voltase_cfg", cfg);
+
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  e.textContent = text || "";
+  if (cls) e.className = cls;
+  return e;
+}
+
+function md(s) {
+  s = s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const inline = t => t.replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+  return s.split("```").map((part, i) => {
+    if (i % 2) return "<pre>" + part.replace(/^.*\n/, "") + "</pre>";
+    let out = "", list = "", rows = [], m;
+    const close = () => {
+      if (list) out += "</" + list + ">";
+      if (rows.length) out += '<div class="tbl"><table>' + rows.join("") + "</table></div>";
+      list = ""; rows = [];
+    };
+    part.split("\n").forEach(line => {
+      if (/^\s*\|.*\|\s*$/.test(line)) {
+        if (list) close();
+        if (/^[\s|:-]+$/.test(line)) return;
+        const tag = rows.length ? "td" : "th";
+        rows.push("<tr>" + line.trim().slice(1, -1).split("|").map(c => `<${tag}>${inline(c.trim())}</${tag}>`).join("") + "</tr>");
+      } else if (m = line.match(/^\s*(?:([-*•])|(\d+)[.)])\s+(.*)$/)) {
+        const tag = m[1] ? "ul" : "ol";
+        if (list !== tag) { close(); out += tag === "ol" ? `<ol start="${m[2]}">` : "<ul>"; list = tag; }
+        out += "<li>" + inline(m[3]) + "</li>";
+      } else {
+        close();
+        if (/^\s*([-*_])\1{2,}\s*$/.test(line)) out += "<hr>";
+        else if (m = line.match(/^#{1,6}\s+(.*)$/)) out += "<h4>" + inline(m[1]) + "</h4>";
+        else if (line.trim()) out += "<p>" + inline(line) + "</p>";
+      }
+    });
+    close();
+    return out;
+  }).join("");
+}
+
+function render() {
+  const box = $("chat");
+  box.textContent = "";
+  if (!cur.m.length && !cur.err) {
+    box.innerHTML = '<div class="hero"><svg class="logo"><use href="#logo"/></svg><h1>Mau bikin apa hari ini?</h1><div class="chips"></div></div>';
+    ["Ringkas materi ini: ", "Jelaskan dengan mudah: ", "Buat 5 soal tentang: "].forEach(t => {
+      const b = el("button", t.replace(/:\s*$/, ""));
+      b.onclick = () => { $("in").value = t; $("in").focus(); };
+      box.querySelector(".chips").append(b);
+    });
+    return;
+  }
+  cur.m.forEach(m => {
+    const bot = m.role === "assistant";
+    const d = el("div", bot ? "" : m.content, "msg " + m.role);
+    m.f?.forEach(f => {
+      if (f.d && f.t.startsWith("image/")) {
+        const i = new Image(); i.src = "data:" + f.t + ";base64," + f.d; i.alt = f.n; d.append(i);
+      } else d.append(el("div", "📎 " + f.n));
+    });
+    if (bot) {
+      const t = el("div");
+      t.innerHTML = md(m.content);
+      d.append(t);
+      const b = el("button", "Salin");
+      b.onclick = () => navigator.clipboard.writeText(t.innerText).then(() => b.textContent = "Tersalin", () => b.textContent = "Tekan lama teksnya");
+      d.append(b);
+      const v = el("button", "🔊 Dengar", "speak");
+      v.onclick = () => speak(t.innerText, v);
+      d.append(v);
+    }
+    box.append(d);
+  });
+  if (cur.wait) box.append(el("div", "⚡ Sedang berpikir...", "wait"));
+  if (cur.err) box.append(el("div", cur.err, "msg assistant"));
+  box.scrollTop = box.scrollHeight;
+}
+
+async function loadModels() {
+  const sel = $("model");
+  try {
+    const list = await (await fetch("/api/chat")).json();
+    sel.replaceChildren(...list.map(x => new Option(x.name, x.id)));
+    if (list.some(x => x.id === cfg.model)) sel.value = cfg.model;
+    if (!list.length) sel.add(new Option("Belum aktif", ""));
+  } catch (e) { sel.replaceChildren(new Option("Belum aktif", "")); }
+}
+let files = [];
+function showFiles() {
+  $("files").replaceChildren(...files.map((f, i) => {
+    const b = el("button", f.n + " ✕");
+    b.onclick = () => { files.splice(i, 1); showFiles(); };
+    return b;
+  }));
+}
+$("add").onclick = () => $("file").click();
+$("file").onchange = async e => {
+  cur.err = "";
+  for (const file of e.target.files) {
+    const text = file.type.startsWith("text/") || /\.(txt|md|csv|json|html|css|js|ts|py|java|kt|xml|log|php|c|cpp|sh|gradle|ya?ml)$/i.test(file.name);
+    const media = !text && (/^(image|video|audio)\//.test(file.type) || file.type === "application/pdf");
+    if (!text && !media) cur.err = file.name + ": jenis file ini belum didukung.";
+    else if (files.reduce((a, f) => a + f.size, file.size) > 4e6) cur.err = "Total lampiran maksimal 4 MB.";
+    else try {
+      const f = {n:file.name, t:file.type, size:file.size};
+      if (text) f.x = (await file.text()).slice(0, 100000);
+      else f.d = await new Promise((ok, no) => {
+        const r = new FileReader();
+        r.onload = () => ok(r.result.split(",")[1]);
+        r.onerror = no;
+        r.readAsDataURL(file);
+      });
+      files.push(f);
+    } catch (x) { cur.err = file.name + " gagal dibaca."; }
+  }
+  e.target.value = "";
+  showFiles(); render();
+};
+
+async function ask(model, msgs) {
+  const last = msgs.map(m => !!m.f?.some(f => f.d)).lastIndexOf(true);
+  const messages = msgs.map((m, i) => i === last ? m : {role:m.role, content:m.content, f:m.f?.filter(f => f.x)});
+  const res = await fetch("/api/chat", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({m:model, messages, style:cfg.sys})});
+  if (res.status === 429) throw new Error("Terlalu sering. Tunggu satu menit.");
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Server belum siap (kode " + res.status + ").");
+  return data.text;
+}
+
+function speak(text, btn) {
+  const tts = window.speechSynthesis;
+  if (!tts) return btn.textContent = "Buka di Chrome untuk suara";
+  const aktif = btn.textContent === "⏹ Stop";
+  tts.cancel();
+  document.querySelectorAll(".speak").forEach(x => x.textContent = "🔊 Dengar");
+  if (aktif) return;
+  const parts = text.match(/[^.!?\n]{1,200}[.!?]*/g) || [];
+  parts.forEach((p, i) => {
+    const u = new SpeechSynthesisUtterance(p);
+    u.lang = "id-ID";
+    if (i === parts.length - 1) u.onend = () => btn.textContent = "🔊 Dengar";
+    tts.speak(u);
+  });
+  btn.textContent = "⏹ Stop";
+}
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null;
+$("mic").onclick = () => {
+  if (rec) return rec.stop();
+  if (!SR) { cur.err = "Browser ini belum mendukung suara ke teks. Buka di Chrome."; return render(); }
+  cur.err = "";
+  window.speechSynthesis?.cancel();
+  const awal = $("in").value ? $("in").value + " " : "";
+  rec = new SR();
+  rec.lang = "id-ID";
+  rec.interimResults = true;
+  rec.onresult = e => $("in").value = awal + [...e.results].map(r => r[0].transcript).join("");
+  rec.onerror = e => {
+    if (e.error === "aborted") return;
+    cur.err = e.error === "not-allowed" ? "Izin mikrofon ditolak. Izinkan di pengaturan browser." : "Suara gagal dikenali (" + e.error + ").";
+    render();
+  };
+  rec.onend = () => { rec = null; $("mic").classList.remove("on"); };
+  rec.start();
+  $("mic").classList.add("on");
+};
+
+$("send").onclick = async () => {
+  rec?.abort();
+  const text = $("in").value.trim() || (files.length ? "Jelaskan lampiran ini." : "");
+  if (!text || busy) return;
+  const chat = cur, model = $("model").value;
+  chat.err = "";
+  if (!model) { chat.err = "Model belum aktif. Coba muat ulang halaman."; return render(); }
+  const sent = files;
+  chat.m.push({role:"user", content:text, f:sent});
+  files = []; showFiles();
+  if (!chats.includes(chat)) chats.unshift(chat);
+  $("in").value = "";
+  busy = $("send").disabled = chat.wait = true;
+  render();
+  try {
+    const answer = await ask(model, chat.m.slice(-11));
+    if (!answer) throw new Error("Jawaban kosong, coba lagi.");
+    chat.m.push({role:"assistant", content:answer});
+  } catch (e) {
+    chat.err = "Gagal: " + e.message;
+    chat.m.pop();
+    if (cur === chat) { $("in").value = text; files = sent.concat(files); showFiles(); }
+  }
+  busy = $("send").disabled = chat.wait = false;
+  chats = chats.filter(c => c.m.length);
+  store("voltase_chats", chats.slice(0, 20).map(c => ({m:c.m.map(m => ({role:m.role, content:m.content, f:m.f?.map(f => ({n:f.n}))}))})));
+  render();
+};
+
+$("model").onchange = e => { cfg.model = e.target.value; store("voltase_cfg", cfg); };
+$("new").onclick = () => { window.speechSynthesis?.cancel(); cur = {m:[]}; render(); };
+
+$("set").onclick = () => { $("sys").value = cfg.sys; $("snowOn").checked = cfg.snow; $("dSet").showModal(); };
+$("save").onclick = () => {
+  cfg.sys = $("sys").value; cfg.snow = $("snowOn").checked;
+  store("voltase_cfg", cfg);
+  $("dSet").close();
+};
+$("hist").onclick = () => {
+  $("list").replaceChildren(...chats.map(c => {
+    const b = el("button", c.m[0]?.content);
+    b.onclick = () => { cur = c; $("dHist").close(); render(); };
+    return b;
+  }));
+  if (!chats.length) $("list").textContent = "Belum ada chat.";
+  $("dHist").showModal();
+};
+$("wipe").onclick = () => {
+  if ($("wipe").textContent === "Hapus semua") return $("wipe").textContent = "Tekan lagi untuk hapus";
+  chats = []; cur = {m:[]}; store("voltase_chats", []);
+  $("wipe").textContent = "Hapus semua"; $("dHist").close(); render();
+};
+document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => b.closest("dialog").close());
+
+const cv = $("snow"), g = cv.getContext("2d");
+const flakes = Array.from({length:70}, () => ({x:Math.random(), y:Math.random(), r:Math.random()*2.2+.6, s:Math.random()+.4}));
+function size() { cv.width = innerWidth; cv.height = innerHeight; }
+function snow(t) {
+  g.clearRect(0, 0, cv.width, cv.height);
+  if (cfg.snow) flakes.forEach(f => {
+    f.y = (f.y + f.s * .0009) % 1;
+    g.beginPath();
+    g.arc(f.x * cv.width + Math.sin(t / 1500 + f.r * 9) * 14, f.y * cv.height, f.r, 0, 7);
+    g.fillStyle = "rgba(220,240,255," + (.25 + f.r / 5) + ")";
+    g.fill();
+  });
+  requestAnimationFrame(snow);
+}
+addEventListener("resize", size);
+size(); requestAnimationFrame(snow); render(); loadModels();
+</script>
+</body>
+</html>
